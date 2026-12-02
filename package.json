@@ -59,7 +59,8 @@
     "test:access:neon": "node tests/access-control.cjs",
     "test:nutrition": "node tests/nutrition.cjs && node tests/nutrition-api.cjs && node tests/nutrition-ui.cjs && node tests/nutrition-scanner.cjs",
     "test:nutrition:live": "node tests/nutrition-api.cjs --live",
-    "test:nutrition:neon": "node tests/nutrition-neon.cjs"
+    "test:nutrition:neon": "node tests/nutrition-neon.cjs",
+    "test:excel": "node tests/statistics-excel.cjs && node tests/share-excel.cjs"
   },
   "private": true,
   "overrides": {

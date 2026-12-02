@@ -1,4 +1,5 @@
 import { DurationPicker } from './src/DurationPicker';
+import { StatisticsExport } from './src/StatisticsExport';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Appearance, AppState, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView,
@@ -1049,6 +1050,7 @@ function Main() {
     },{})).sort((a,b)=>b[1]-a[1]);
     return <>
       <ScreenTitle title="Progression" />
+      <StatisticsExport db={db} color={C.white} muted={C.muted} accent={C.blue} />
       <View style={[styles.inlineRow,{marginBottom:12,gap:7}]}>
         {([['global','Global'],['folder','Dossier'],['template','Séance']] as const).map(([key,label])=><View key={key} style={{flex:1}}><Chip label={label} active={statsScope===key} onPress={()=>setStatsScope(key)}/></View>)}
       </View>
