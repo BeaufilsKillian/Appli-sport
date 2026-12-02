@@ -4,7 +4,7 @@ import { xlsxPackage } from './xlsxPackage';
 
 type Overview = Awaited<ReturnType<typeof fetchOverview>>;
 type Cell = { value: string | number | null; style?: number };
-type Chart = { title: string; first: number; last: number; valueCol: number; labelCol: number; row: number; col: number; color: string };
+type Chart = { title: string; first: number; last: number; valueCol: number; labelCol: number; row: number; col: number; endRow: number; endCol: number; color: string };
 type Sheet = { name: string; rows: Map<number, Cell[]>; widths: number[]; charts: Chart[]; filter?: string; freeze?: number };
 const NS = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
 const REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
@@ -38,11 +38,14 @@ export function buildStatisticsExcel(data: Overview, exportedAt = Date.now()): U
   const summary = makeSheet('Dernières performances', exportedAt, [22,34,23,24,24,24,18]);
   const sheets: Sheet[] = [summary];
   const finished = new Map(data.history.filter(s => s.finished_at != null).map(s => [s.id,s]));
-  const sets = data.historySets.filter(s => s.completed === 1 && finished.has(s.session_id)).sort((a,b) => a.finished_at-b.finished_at || a.session_id.localeCompare(b.session_id) || a.ordinal-b.ordinal || a.id.localeCompare(b.id));
+  const groups = new Map(data.templates.map(t => [t.id,{id:t.id,title:t.title}]));
+  const membership = new Map(data.templates.map(t=>[t.id,new Set(data.templateExercises.filter(p=>p.template_id===t.id).map(p=>p.exercise_id))]));
+  const sets = data.historySets.filter(s => {
+    const session = finished.get(s.session_id);
+    return s.completed === 1 && session && membership.get(session.template_id)?.has(s.exercise_id);
+  }).sort((a,b) => a.finished_at-b.finished_at || a.session_id.localeCompare(b.session_id) || a.ordinal-b.ordinal || a.id.localeCompare(b.id));
   const names = new Map(data.customExercises.map(e => [e.id,e.name]));
   const nameOf = (id: string) => names.get(id) ?? EXERCISES.find(e=>e.id===id)?.name ?? `Exercice supprimé (${id})`;
-  const groups = new Map(data.templates.map(t => [t.id,{id:t.id,title:t.title}]));
-  for (const session of finished.values()) if (!groups.has(session.template_id)) groups.set(session.template_id,{id:session.template_id,title:session.template_title});
   const maxSeries = Math.max(3, ...[...groups.keys()].flatMap(id => {
     const counts = new Map<string,number>();
     for (const s of sets) if (finished.get(s.session_id)?.template_id === id) { const key = `${s.session_id}/${s.exercise_id}/${s.duration_seconds != null}`; counts.set(key,(counts.get(key)??0)+1); }
@@ -56,7 +59,7 @@ export function buildStatisticsExcel(data: Overview, exportedAt = Date.now()): U
   for (const [groupIndex, group] of [...groups.values()].entries()) {
     const groupSets = sets.filter(s => finished.get(s.session_id)?.template_id === group.id);
     const plans = data.templateExercises.filter(p => p.template_id === group.id).sort((a,b)=>a.position-b.position);
-    const ids = [...new Set([...plans.map(p=>p.exercise_id),...groupSets.map(s=>s.exercise_id)])];
+    const ids = [...new Set(plans.map(p=>p.exercise_id))];
     const sheet = makeSheet(safeName(group.title,used),exportedAt,[17,...Array.from({length:maxSeries*2},(_,i)=>i%2===0?13:10),16,3,...Array.from({length:8},()=>11)]);
     sheets.push(sheet);
     let top = 7;
@@ -84,11 +87,14 @@ export function buildStatisticsExcel(data: Overview, exportedAt = Date.now()): U
           current[labelCol]=cell(dateLabel(items[0].finished_at));
           current[labelCol+1]=cell(maximum(items),timed?7:6);
         });
-        if (rows.some(items=>maximum(items)!==null)) sheet.charts.push({title:`${title} — ${timed?'durée (s)':'charge (kg)'}`,first,last:first+rows.length-1,valueCol:labelCol+1,labelCol,row:top-1,col:valueCol+2,color:['2563EB','7C3AED','EA580C'][groupIndex%3]});
+        // Réserver un bloc sous chaque tableau, puis placer le tableau suivant après.
+        // Les marqueurs ET la transformation du graphique portent sa position réelle.
+        const chartRow = first + Math.max(1,rows.length) + 1;
+        sheet.charts.push({title:`${title} — ${timed?'durée (s)':'charge (kg)'}`,first,last:first+Math.max(1,rows.length)-1,valueCol:labelCol+1,labelCol,row:chartRow,col:1,endRow:chartRow+12,endCol:valueCol+1,color:['2563EB','7C3AED','EA580C'][groupIndex%3]});
         const firstValue=rows.map(maximum).find(v=>v!==null),lastValue=rows.map(maximum).filter(v=>v!==null).at(-1);
         const change=firstValue!==undefined&&lastValue!==undefined?lastValue-firstValue:null;
         write(summary,summaryRow++,[cell(group.title),cell(title),cell(latest.length?excelDate(latest[0].finished_at):null,5),...Array.from({length:maxSeries},(_,i)=>cell(latest[i]?`${timed?duration(latest[i].duration_seconds!):`${latest[i].weight.toLocaleString('fr-FR')} kg × ${latest[i].reps}`}${latest[i].set_kind==='drop'?' (drop)':''}`:null)),cell(change===null?'Pas encore réalisé':`${change>0?'+':''}${change.toLocaleString('fr-FR')} ${timed?'s':'kg'}`,change!==null&&change>0?8:0)]);
-        top += Math.max(17,rows.length+6);
+        top = chartRow + 15;
       }
     }
     if (!ids.length) write(sheet,7,[cell('Aucun exercice enregistré',2)]);
@@ -123,7 +129,13 @@ function packageWorkbook(sheets: Sheet[]) {
         chartId++;files[`xl/charts/chart${chartId}.xml`]=chartXml(sheet,chart,chartId);
         type(`xl/charts/chart${chartId}.xml`,'drawingml.chart');
         chartRels.push({id:`rId${j+1}`,type:'chart',target:`../charts/chart${chartId}.xml`});
-        return `<xdr:oneCellAnchor><xdr:from><xdr:col>${chart.col}</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>${chart.row}</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from><xdr:ext cx="6096000" cy="3200400"/><xdr:graphicFrame macro=""><xdr:nvGraphicFramePr><xdr:cNvPr id="${j+2}" name="Graphique ${j+1}"/><xdr:cNvGraphicFramePr/></xdr:nvGraphicFramePr><xdr:xfrm><a:off x="0" y="0"/><a:ext cx="6096000" cy="3200400"/></xdr:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:r="${REL}" r:id="rId${j+1}"/></a:graphicData></a:graphic></xdr:graphicFrame><xdr:clientData/></xdr:oneCellAnchor>`;
+        const pixelWidth = (width:number) => Math.floor(width*7+5);
+        const x = sheet.widths.slice(0,chart.col).reduce((sum,w)=>sum+pixelWidth(w),0)*9525;
+        const y = (chart.row*24+6)*12700;
+        const width = sheet.widths.slice(chart.col,chart.endCol).reduce((sum,w)=>sum+pixelWidth(w),0)*9525;
+        const height = (chart.endRow-chart.row)*24*12700;
+        const marker = (name:string,row:number,col:number) => `<xdr:${name}><xdr:col>${col}</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>${row}</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:${name}>`;
+        return `<xdr:twoCellAnchor editAs="oneCell">${marker('from',chart.row,chart.col)}${marker('to',chart.endRow,chart.endCol)}<xdr:graphicFrame macro=""><xdr:nvGraphicFramePr><xdr:cNvPr id="${j+2}" name="Graphique ${j+1}"/><xdr:cNvGraphicFramePr/></xdr:nvGraphicFramePr><xdr:xfrm><a:off x="${x}" y="${y}"/><a:ext cx="${width}" cy="${height}"/></xdr:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:r="${REL}" r:id="rId${j+1}"/></a:graphicData></a:graphic></xdr:graphicFrame><xdr:clientData/></xdr:twoCellAnchor>`;
       });
       files[`xl/drawings/drawing${number}.xml`]=XML+`<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">${anchors.join('')}</xdr:wsDr>`;
       files[`xl/drawings/_rels/drawing${number}.xml.rels`]=rels(chartRels);type(`xl/drawings/drawing${number}.xml`,'drawing');

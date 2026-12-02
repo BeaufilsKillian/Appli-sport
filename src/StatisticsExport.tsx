@@ -41,7 +41,7 @@ export function StatisticsExport({ db, color, muted, accent }: { db: SQLiteDatab
   return <View style={{ gap: 8, marginBottom: 18 }}>
     <ExportAction label={busy ? 'Un instant…' : 'Exporter Excel'} onPress={() => { void prepare(); }} primary={!ready} busy={busy} color={color} accent={accent}/>
     {ready && <>
-      <Text style={{ color: muted, fontSize: 12 }}>Fichier prêt · toutes les séances terminées.</Text>
+      <Text style={{ color: muted, fontSize: 12 }}>Fichier prêt · séances et exercices actuels.</Text>
       <ExportAction label="Enregistrer ou partager" onPress={() => { void save(); }} primary busy={busy} color={color} accent={accent}/>
     </>}
     {message ? <Text accessibilityRole="alert" style={{ color }}>{message}</Text> : null}
